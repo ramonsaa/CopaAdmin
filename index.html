@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Torneo - Panel de Control</title>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
+        import { getDatabase, ref, set, push } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-database.js";
+
+        // AQUÍ PONDRÁS TU CONFIGURACIÓN DE FIREBASE MÁS ADELANTE
+        const firebaseConfig = {
+            /* apiKey: "TU_API_KEY",
+               authDomain: "TU_PROYECTO.firebaseapp.com",
+               databaseURL: "https://TU_PROYECTO.firebaseio.com",
+               projectId: "TU_PROYECTO" */
+        };
+        // const app = initializeApp(firebaseConfig);
+        // const db = getDatabase(app);
+        // window.db = db; // Para usarlo globalmente en las funciones
+    </script>
+
+    <style>
+        :root { --primary: #1a5c2e; --secondary: #28a745; --bg: #f0f2f5; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; background: var(--bg); padding-bottom: 70px; }
+        
+        /* Navegación Superior */
+        .header { background: var(--primary); color: white; padding: 15px; text-align: center; position: sticky; top: 0; z-index: 100; }
+        
+        /* Navegación Inferior (Tabs) */
+        .bottom-nav { position: fixed; bottom: 0; width: 100%; height: 60px; background: white; display: flex; box-shadow: 0 -2px 10px rgba(0,0,0,0.1); z-index: 100; }
+        .nav-item { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 13px; border: none; background: none; cursor: pointer; color: #666; }
+        .nav-item.active { color: var(--primary); font-weight: bold; border-top: 3px solid var(--primary); }
+
+        /* Contenedores de Vistas */
+        .view { display: none; padding: 20px; max-width: 600px; margin: auto; }
+        .view.active { display: block; }
+
+        /* Tarjetas y Formularios */
+        .card { background: white; padding: 15px; border-radius: 10px; margin-bottom: 15px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        input, button, select, textarea { width: 100%; padding: 12px; margin: 8px 0; border-radius: 6px; border: 1px solid #ddd; box-sizing: border-box; font-size: 14px; }
+        button { background: var(--secondary); color: white; border: none; font-weight: bold; cursor: pointer; }
+        button.btn-export { background: #007bff; display: none; }
+        
+        /* Tablas */
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+        th, td { border: 1px solid #eee; padding: 8px; text-align: left; }
+        th { background: #f8f9fa; }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <h2>⚽ Admin Torneo</h2>
+    </div>
+
+    <div id="view-equipos" class="view active">
+        <div class="card">
+            <h3>📥 Importar Equipo</h3>
+            <input type="text" id="nombreEquipo" placeholder="Nombre del Equipo (ej: Real Madrid)">
+            <label style="font-size: 12px; color: #666;">Link de Google Sheets (Formato CSV):</label>
+            <input type="url" id="sheetUrl" placeholder="https://docs.google.com/spreadsheets/d/.../pub?output=csv">
+            <button onclick="procesarPlantilla()">Cargar Plantilla</button>
+            <div id="infoCarga" style="font-size: 13px; color: #555; margin-top: 10px;"></div>
+        </div>
+        <div id="previsualizacion" class="card" style="display:none;"></div>
+    </div>
+
+    <div id="view-calendario" class="view">
+        <div class="card">
+            <h3>🔄 Generar Rol de Juego</h3>
+            <p style="font-size: 12px; color: #666;">Escribe los equipos que ya importaste (uno por línea):</p>
+            <textarea id="listaEquipos" rows="6" placeholder="Equipo A&#10;Equipo B&#10;Equipo C"></textarea>
+            <button onclick="generarTorneo()">Crear Jornadas</button>
+        </div>
+        <div id="calendario-preview"></div>
+        <button id="btnExportar" class="btn-export" onclick="exportarAFirebase()">🚀 Guardar Calendario en Firebase</button>
+    </div>
+
+    <div id="view-resultados" class="view">
+        <div class="card">
+            <h3>📝 Capturar Resultado</h3>
+            <select id="select-jornada"><option>Jornada 1</option><option>Jornada 2</option></select>
+            <select id="select-partido"><option>Equipo A vs Equipo B</option></select>
+            
+            <div style="display: flex; gap: 10px; margin-top: 10px;">
+                <input type="number" placeholder="Goles Local" min="0">
+                <input type="number" placeholder="Goles Visitante" min="0">
+            </div>
+            <button style="background: var(--primary);">Guardar Resultado y Actualizar Tabla</button>
+        </div>
+    </div>
+
+    <div id="view-sanciones" class="view">
+        <div class="card">
+            <h3>⚠️ Registrar Sanción</h3>
+            <select id="equipo-sancion"><option>Selecciona Equipo...</option></select>
+            <select id="jugadora-sancion"><option>Selecciona Jugadora...</option></select>
+            <select id="tipo-sancion">
+                <option value="amarilla">Tarjeta Amarilla</option>
+                <option value="roja">Tarjeta Roja</option>
+                <option value="multa">Multa Administrativa</option>
+            </select>
+            <textarea placeholder="Motivo o detalle de la sanción..."></textarea>
+            <button style="background: #dc3545;">Aplicar Sanción</button>
+        </div>
+    </div>
+
+    <nav class="bottom-nav">
+        <button class="nav-item active" onclick="switchView('view-equipos', this)">👥 Equipos</button>
+        <button class="nav-item" onclick="switchView('view-calendario', this)">📅 Calendario</button>
+        <button class="nav-item" onclick="switchView('view-resultados', this)">⚽ Resultados</button>
+        <button class="nav-item" onclick="switchView('view-sanciones', this)">⚠️ Sanciones</button>
+    </nav>
+
+<script>
+    // 1. LÓGICA DE NAVEGACIÓN (TABS)
+    function switchView(viewId, element) {
+        document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+        document.getElementById(viewId).classList.add('active');
+        document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+        element.classList.add('active');
+    }
+
+    // 2. LÓGICA DE IMPORTACIÓN DE GOOGLE SHEETS
+    async function procesarPlantilla() {
+        const url = document.getElementById('sheetUrl').value;
+        const nombreE = document.getElementById('nombreEquipo').value;
+        const info = document.getElementById('infoCarga');
+        const prev = document.getElementById('previsualizacion');
+
+        if(!url || !nombreE) return alert("Llena el nombre y el link.");
+        info.innerText = "⏳ Leyendo datos...";
+
+        try {
+            const response = await fetch(url);
+            const data = await response.text();
+            const filas = data.split("\n").slice(1); 
+            const plantilla = [];
+            
+            let tablaHtml = `<h4>Plantilla: ${nombreE}</h4><table><tr><th>#</th><th>Nombre</th><th>Dorsal</th></tr>`;
+
+            filas.forEach(fila => {
+                // Manejar comillas y separadores de CSV correctamente
+                const cols = fila.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) || fila.split(",");
+                if(cols.length >= 4) {
+                    const id = cols[0].replace(/"/g, '').trim();
+                    const nombre = cols[1].replace(/"/g, '').trim();
+                    const apellido = cols[2].replace(/"/g, '').trim();
+                    const dorsal = cols[3].replace(/"/g, '').trim();
+                    
+                    plantilla.push({ id, nombreCompleto: `${nombre} ${apellido}`, dorsal });
+                    tablaHtml += `<tr><td>${id}</td><td>${nombre} ${apellido}</td><td>${dorsal}</td></tr>`;
+                }
+            });
+
+            tablaHtml += "</table>";
+            prev.innerHTML = tablaHtml;
+            prev.style.display = "block";
+            info.innerText = `✅ Éxito: ${plantilla.length} jugadoras encontradas.`;
+
+            // Aquí enviaremos 'plantilla' a Firebase más adelante
+            console.log("Datos listos para Firebase:", plantilla);
+
+        } catch (error) {
+            info.innerText = "❌ Error al cargar. Revisa que el link sea un CSV público.";
+        }
+    }
+
+    // 3. LÓGICA DEL ROUND ROBIN
+    let jornadasFinales = [];
+    function generarTorneo() {
+        const input = document.getElementById('listaEquipos').value;
+        let equipos = input.split('\n').map(e => e.trim()).filter(e => e !== "");
+        if (equipos.length < 2) return alert("Mínimo 2 equipos");
+        if (equipos.length % 2 !== 0) equipos.push("DESCANSO");
+
+        const numEquipos = equipos.length;
+        const numJornadas = numEquipos - 1;
+        const partidosPorJornada = numEquipos / 2;
+        
+        jornadasFinales = [];
+        let html = "";
+
+        for (let i = 0; i < numJornadas; i++) {
+            let jornada = { numero: i + 1, partidos: [] };
+            html += `<div class="card" style="border-left: 4px solid var(--primary);"><h4>Jornada ${i + 1}</h4>`;
+
+            for (let j = 0; j < partidosPorJornada; j++) {
+                let local = equipos[j];
+                let visitante = equipos[numEquipos - 1 - j];
+
+                if (local !== "DESCANSO" && visitante !== "DESCANSO") {
+                    jornada.partidos.push({ local, visitante, golesL: 0, golesV: 0, estado: "pendiente" });
+                    html += `<div style="padding: 5px 0; border-bottom: 1px solid #eee;">⚽ ${local} vs ${visitante}</div>`;
+                } else {
+                    let descansa = local === "DESCANSO" ? visitante : local;
+                    html += `<div style="padding: 5px 0; color: #888;">🟡 Descansa: ${descansa}</div>`;
+                }
+            }
+            jornadasFinales.push(jornada);
+            html += `</div>`;
+            equipos.splice(1, 0, equipos.pop()); // Rotación
+        }
+
+        document.getElementById('calendario-preview').innerHTML = html;
+        document.getElementById('btnExportar').style.display = 'block';
+    }
+
+    function exportarAFirebase() {
+        alert("¡Jornadas listas! En el próximo paso conectaremos este botón con Firebase para guardarlas en la nube.");
+        console.log(jornadasFinales);
+    }
+</script>
+</body>
+</html>
